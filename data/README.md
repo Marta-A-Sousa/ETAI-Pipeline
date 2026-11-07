@@ -157,6 +157,23 @@ All models are well above the floor of 0.5, so they all learn something from the
 
 ## Selection metric
 I used ROC-AUC as the selection metric. It measures how well the model ranks people from low to high risk, which is what a risk score like COMPAS is used for. It also doesn't depend on the 0.5 threshold, so choosing the threshold can be a separate decision later.
+----------------------------------------------------------------------------------------------------------------------
+# Week 8 - Feature Selection
+
+## Pipeline progress
+| W8 | XGBoost; feature selection (VoteSelector) inside the pipeline, min_votes tuned with the model; cache folder |
+
+## Feature selection (XGBoost, tuned, ROC-AUC, nested CV)
+| Run | Untuned | Tuned (nested) mean ± std | Features kept |
+|---|---|---|---|
+| Without selection | 0.706 ± 0.024 | 0.727 ± 0.015 | all 10 |
+| With selection (VoteSelector, min_votes=1) | 0.706 ± 0.015 | 0.725 ± 0.013 | 2: age, priors_count |
+
+Corrected paired t-test (with selection − without):
+mean difference = −0.002, with selection wins in 2/5 folds, t = −0.89, p = 0.42.
+
+With selection, the model only uses 2 of the 10 features (age and priors_count), and its score is almost the same as the model with all 10 (0.725 vs 0.727). The difference is smaller than the std and the p-value is 0.42, so it is not a real difference. This means the other 8 features add almost nothing that age and priors_count don't already give. Nested CV chose min_votes 1 or 2 in the outer folds, but the kept features were always the same 2. I would keep selection on, because a model with 2 features scores the same, is simpler to explain and uses less information about each person.
+
 
 # Dataset -- COMPAS Recidivism (ProPublica)
 
