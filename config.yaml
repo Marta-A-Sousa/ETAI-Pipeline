@@ -6,6 +6,8 @@ data:
   target: "two_year_recid"
   sensitive_attr: "race"          # excluded from model features, used only to audit fairness
   drop_columns: ["id", "decile_score", "score_text"]  # identifiers / COMPAS's own score, not our model's inputs
+  # Week 9: COMPAS's own score, shown next to ours in the fairness report ("Low" = predicted not to reoffend)
+  reference_score: {column: "score_text", negative_value: "Low", name: "COMPAS's own score"}
 
 test_set:
   size: 0.2

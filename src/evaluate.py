@@ -3,6 +3,8 @@ import pandas as pd
 from scipy import stats
 from sklearn.metrics import classification_report, confusion_matrix, fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
+
+
 def build_scorers(metrics: list) -> dict:
     """
     {name: scorer} for scikit-learn metric names (`accuracy`, `roc_auc`, ...), plus `fbeta_<beta>`
@@ -15,10 +17,13 @@ def build_scorers(metrics: list) -> dict:
         else:
             scorers[name] = get_scorer(name)
     return scorers
+
+
 def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1):
     """
     Fits a fresh copy of `pipeline` (preprocessing included) on each fold's training part and
     scores it on that fold's validation part, on every metric in `scorers`.
+
     Returns (fold_scores, oof_proba):
       - fold_scores: one row per fold with the validation score of every metric, plus the
         train score and train-validation gap of `selection_metric`;
@@ -34,10 +39,13 @@ def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric:
     fold_scores["gap"] = fold_scores["train"] - fold_scores["validation"]
     for name in scorers:
         fold_scores[name] = scores[f"test_{name}"]
+
     oof_proba = np.empty(len(X))
     for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
         oof_proba[val_idx] = model.predict_proba(X.iloc[val_idx])[:, 1]
     return fold_scores, oof_proba
+
+
 def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, title: str) -> str:
     """Per-fold table and the mean and std of every metric, as text."""
     lines = [
@@ -49,6 +57,8 @@ def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, t
         f"\n{selection_metric}: train-validation gap mean = {fold_scores['gap'].mean():+.3f}",
     ]
     return "\n".join(lines)
+
+
 def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
     """Confusion matrix and classification report of the out-of-fold predictions, as text."""
     y_pred = (oof_proba >= threshold).astype(int)
@@ -56,25 +66,33 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
                       columns=["predicted 0", "predicted 1"])
     return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
+
+
 def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str = "race",
-                    threshold: float = 0.5) -> str:
+                    threshold: float = 0.5, reference_score: dict = None) -> str:
     """
-    False positive rate (share of people who did not reoffend but were predicted to) per
-    group of `sensitive_attr`, for the model's out-of-fold predictions and for COMPAS's own
-    score (`score_text` other than "Low" counts as predicted to reoffend), on the same rows.
-    Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
+    False positive rate (share of people in the negative class who were predicted positive)
+    per group of `sensitive_attr`, for the model's out-of-fold predictions. If the config names
+    a `reference_score` (COMPAS: {column: score_text, negative_value: Low}), the same rate is
+    shown for that score on the same rows (any value other than `negative_value` counts as a
+    positive prediction). Rows with an unknown group are reported as "unknown". A simple check,
+    not a full audit.
     """
     df = extras.copy()
     df[sensitive_attr] = df[sensitive_attr].astype(object).fillna("unknown")
     df["y_true"] = pd.Series(y_true).values
     df["y_pred_model"] = (oof_proba >= threshold).astype(int)
-    df["y_pred_compas"] = (df["score_text"] != "Low").astype(int)
+    predictions = [("Our model", "y_pred_model")]
+    if reference_score and reference_score.get("column") in df.columns:
+        df["y_pred_reference"] = (df[reference_score["column"]] != reference_score["negative_value"]).astype(int)
+        predictions.append((reference_score.get("name", reference_score["column"]), "y_pred_reference"))
+
     lines = [
         f"False positive rate by {sensitive_attr} (development set, out-of-fold)",
-        "(share of people who did NOT reoffend, but were predicted to)",
+        "(share of people in the negative class (0) who were predicted as positive (1))",
         "",
     ]
-    for label, col in [("Our model", "y_pred_model"), ("COMPAS's own score", "y_pred_compas")]:
+    for label, col in predictions:
         lines.append(f"  {label}:")
         for group, g in df.groupby(sensitive_attr):
             negatives = g[g["y_true"] == 0]
@@ -84,12 +102,15 @@ def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str
             lines.append(f"    {group:<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
         lines.append("")
     return "\n".join(lines)
+
+
 def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     """
     Corrected paired t-test (Nadeau & Bengio, 2003) for two models scored on the same CV folds.
     Folds share most of their training rows, so their scores are correlated and the plain
     t-test is overconfident; the variance of the differences is inflated by `test_train_ratio`
     (validation rows / training rows per fold: 1 / (k - 1) for k-fold).
+
     Returns the mean difference (a - b), the folds where a scores higher, t and the two-sided
     p-value.
     """

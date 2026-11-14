@@ -1,14 +1,6 @@
 """
-Preprocessing -- deliberately minimal for week 2.
-
-This is intentionally the weakest part of the pipeline:
-    - missing values are simply dropped (no imputation strategy)
-    - categorical columns are one-hot encoded with no thought given to unseen categories or cardinality
-    - a single train/test split is used (no cross-validation)
-
-You will replace this with something better in the coming weeks.
-
-One thing that is NOT naive, on purpose: `sensitive_attr` (race) is kept out of the model's input features entirely. It's split alongside the data so it's still available afterwards -- not to train on, but to check whether the model treats different groups differently. See src/evaluate.py:fairness_report.
+Preprocessing (week 4): row-preserving cleaning, training-only de-duplication,
+features/target split, locked dev/test split and the leak-safe preprocessor recipe.
 """
 import numpy as np
 import pandas as pd
@@ -20,6 +12,7 @@ from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
 from category_encoders import CountEncoder
+
 
 def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """
@@ -42,6 +35,7 @@ def flag_invalid_values(df: pd.DataFrame, rules: dict) -> pd.DataFrame:
         df.loc[violations, column] = np.nan
     return pd.DataFrame(report_rows)
 
+
 def _canonicalize_categories(df: pd.DataFrame, columns_and_maps: dict, placeholder_tokens: set) -> pd.DataFrame:
     out = df.copy()
     for col, mapping in columns_and_maps.items():
@@ -56,9 +50,13 @@ def _canonicalize_categories(df: pd.DataFrame, columns_and_maps: dict, placehold
 
 def clean_dataset(df: pd.DataFrame, diagnostics_config: dict) -> pd.DataFrame:
     """
-    Applies this week's diagnosis: category cleanup, domain-rule/placeholder -> NaN
-    conversion, de-duplication, and redundant-column removal. Target-agnostic -- safe
-    to call on label-free inference data, since none of this depends on a target column.
+    Applies the week 3 diagnosis: category cleanup, domain-rule/placeholder -> NaN
+    conversion, and redundant-column removal. Target-agnostic -- safe to call on
+    label-free inference data, since none of this depends on a target column.
+
+    Row-preserving (week 4): every input row comes out, in the same order. Removing
+    duplicate rows is a *training-only* decision and lives in `drop_duplicate_rows()` --
+    at prediction time every row needs a prediction (a Kaggle submission needs one per id).
     """
     out = df.copy()
     placeholder_tokens = set(diagnostics_config.get("placeholder_tokens", []))
@@ -72,11 +70,17 @@ def clean_dataset(df: pd.DataFrame, diagnostics_config: dict) -> pd.DataFrame:
 
     out = _canonicalize_categories(out, diagnostics_config.get("canonical_categories", {}), placeholder_tokens)
 
+    # Week 9: placeholder tokens ("?", "n/a", ...) become NaN in EVERY text column, not only in the
+    # columns listed in canonical_categories (Adult's "?" is in workclass, occupation, native_country).
+    for col in out.select_dtypes(include=["object", "string"]).columns:
+        is_placeholder = out[col].notna() & out[col].astype(str).str.strip().isin(placeholder_tokens)
+        out.loc[is_placeholder, col] = np.nan
 
     columns_to_drop = [c for c in diagnostics_config.get("redundant_columns", []) if c in out.columns]
     out = out.drop(columns=columns_to_drop)
 
     return out
+
 
 def drop_duplicate_rows(df: pd.DataFrame, id_column: str = None) -> pd.DataFrame:
     """
@@ -90,6 +94,7 @@ def drop_duplicate_rows(df: pd.DataFrame, id_column: str = None) -> pd.DataFrame
     if id_column and id_column in out.columns:
         out = out.drop_duplicates(subset=id_column, keep="first")
     return out
+
 
 def add_missingness_indicators(df: pd.DataFrame, mnar_indicator_sources: list) -> pd.DataFrame:
     """Adds a `<col>_was_missing` flag for each MNAR-diagnosed column, before that
@@ -114,7 +119,9 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     df = add_missingness_indicators(df, mnar_indicator_sources)
     y = df[target] if target in df.columns else None
 
-    extras_cols = [c for c in [sensitive_attr, "score_text"] if c in df.columns]
+    # Week 9: the reference score (COMPAS's own score_text) only if the config names one
+    reference_column = (data_config.get("reference_score") or {}).get("column")
+    extras_cols = [c for c in [sensitive_attr, reference_column] if c and c in df.columns]
     extras = df[extras_cols].copy() if extras_cols else None
 
     always_drop = set(drop_columns) | {target, sensitive_attr}
@@ -122,21 +129,6 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     X = df[feature_cols]
     return X, y, extras
 
-def split_dev_test(X, y, extras, test_size: float, random_state: int):
-    """
-    Sets the final test set aside (week 4 -- replaces week 2/3's `split_train_test`).
-
-    Stratified split of X, y and the extras frame (race/score_text, kept for the fairness
-    report) together, so all three stay row-aligned. Returns a *development* set and a
-    *locked test set*:
-      - development set: everything we're allowed to learn from and compare models on.
-        Cross-validation (src/evaluate.py) splits it again into train/validation folds.
-      - locked test set: never used to fit, tune, compare or choose anything. Its size and seed live in config.yaml's `test_set` section and are never changed after today.
-    """
-    X_dev, X_test, y_dev, y_test, extras_dev, extras_test = train_test_split(
-        X, y, extras, test_size=test_size, random_state=random_state, stratify=y
-    )
-    return X_dev, X_test, y_dev, y_test, extras_dev, extras_test
 
 _SCALERS = {"none": "passthrough", "standard": StandardScaler, "minmax": MinMaxScaler, "robust": RobustScaler}
 
@@ -185,4 +177,22 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
         ("categorical", categorical_pipeline, categorical_features),
         ("indicators", "passthrough", indicator_cols),
     ])
+
+
+def split_dev_test(X, y, extras, test_size: float, random_state: int):
+    """
+    Sets the final test set aside (week 4 -- replaces week 2/3's `split_train_test`).
+
+    Stratified split of X, y and the extras frame (race/score_text, kept for the fairness
+    report) together, so all three stay row-aligned. Returns a *development* set and a
+    *locked test set*:
+      - development set: everything we're allowed to learn from and compare models on.
+        Cross-validation (src/evaluate.py) splits it again into train/validation folds.
+      - locked test set: never used to fit, tune, compare or choose anything. Its size and seed live in config.yaml's `test_set` section and are never changed after today.
+    """
+    X_dev, X_test, y_dev, y_test, extras_dev, extras_test = train_test_split(
+        X, y, extras, test_size=test_size, random_state=random_state, stratify=y
+    )
+    return X_dev, X_test, y_dev, y_test, extras_dev, extras_test
+
 

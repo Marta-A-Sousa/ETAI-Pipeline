@@ -173,6 +173,40 @@ Corrected paired t-test (with selection − without):
 mean difference = −0.002, with selection wins in 2/5 folds, t = −0.89, p = 0.42.
 
 With selection, the model only uses 2 of the 10 features (age and priors_count), and its score is almost the same as the model with all 10 (0.725 vs 0.727). The difference is smaller than the std and the p-value is 0.42, so it is not a real difference. This means the other 8 features add almost nothing that age and priors_count don't already give. Nested CV chose min_votes 1 or 2 in the outer folds, but the kept features were always the same 2. I would keep selection on, because a model with 2 features scores the same, is simpler to explain and uses less information about each person.
+-------------------------------------------------------------------------------------------------------------------------
+# Week 9
+
+## Pipeline progress
+| W9 | Pipeline runs on a second dataset (Adult income): config file as an argument, general fairness report and placeholder cleaning, predictions for new data |
+
+## Beyond COMPAS (option A: Adult income)
+
+**Sensitive attribute:** `sex` is audited in the fairness report and is not a feature. `race` is also kept out of the features, because a model that predicts income should not use a person's race, so neither sensitive attribute is used by the model.
+
+### What broke, why, and how I fixed it
+| What broke | Why | Fix |
+|---|---|---|
+| `KeyError: 'score_text'` in the fairness report | COMPAS's own score was written in the code (`fairness_report`, `split_features_target`) | the reference score is now an optional `data.reference_score` in the config; only COMPAS has one |
+| `?` stayed as a category (no error) | placeholders were only replaced in the columns listed in `canonical_categories` | `clean_dataset()` now replaces placeholders in every text column; check: 379 / 381 / 86 missing values |
+| `main.py` always read `config.yaml` | the config path was fixed in the code | `python main.py <config>`, default `config.yaml` |
+| no way to predict new data | the pipeline only evaluated models | new `src/predict.py` and a `predict` section in the config (2,000 rows in, 2,000 out) |
+
+COMPAS gives exactly the same numbers as before these changes.
+
+### Results (5-fold CV on the development set, nested CV for the tuned runs)
+| Run | ROC-AUC | Accuracy | F1 | Features kept |
+|---|---|---|---|---|
+| Dummy (floor) | 0.500 | 0.761 | 0.000 | - |
+| Decision tree (default) | 0.726 | 0.801 | 0.583 | all 36 |
+| XGBoost (default) | 0.895 | 0.847 | 0.645 | all 36 |
+| XGBoost tuned, no selection | 0.906 | 0.860 | 0.663 | all 36 |
+| **XGBoost tuned + selection** | **0.910** | **0.861** | **0.678** | 8: age, education_num, capital_gain, capital_loss, hours_per_week, marital_status, occupation, relationship |
+| Target | ≥ 0.90 | ≥ 0.855 | ≥ 0.66 | |
+
+Corrected paired t-test (with vs without selection, ROC-AUC, `python compare_runs.py results_adult/runs.csv`): +0.003, with selection wins in 5/5 folds, p = 0.040.
+Note: in the run without selection, one of the 30 tuning trials failed because my laptop ran out of memory; Optuna skipped it and the run finished with the other trials.
+
+The hardest assumption to find was the cleaning of the `?` values, because it did not give any error: the pipeline ran, but `?` was treated as a normal category. It only showed up with the check after cleaning, because placeholders were only replaced in the columns listed in `canonical_categories`. The untuned XGBoost was close but below the targets, and tuning was what got the accuracy and the F1 above them. Both tuned runs reach the three targets, but the one with feature selection is better on every metric, and the corrected test shows the ROC-AUC difference is real (p = 0.040, better in all 5 folds). Selection kept only 8 of the 36 features and none of the `v01`–`v25` columns, so the undocumented columns did not carry useful information and only added noise.
 
 
 # Dataset -- COMPAS Recidivism (ProPublica)
