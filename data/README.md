@@ -206,8 +206,35 @@ COMPAS gives exactly the same numbers as before these changes.
 Corrected paired t-test (with vs without selection, ROC-AUC, `python compare_runs.py results_adult/runs.csv`): +0.003, with selection wins in 5/5 folds, p = 0.040.
 Note: in the run without selection, one of the 30 tuning trials failed because my laptop ran out of memory; Optuna skipped it and the run finished with the other trials.
 
-The hardest assumption to find was the cleaning of the `?` values, because it did not give any error: the pipeline ran, but `?` was treated as a normal category. It only showed up with the check after cleaning, because placeholders were only replaced in the columns listed in `canonical_categories`. The untuned XGBoost was close but below the targets, and tuning was what got the accuracy and the F1 above them. Both tuned runs reach the three targets, but the one with feature selection is better on every metric, and the corrected test shows the ROC-AUC difference is real (p = 0.040, better in all 5 folds). Selection kept only 8 of the 36 features and none of the `v01`–`v25` columns, so the undocumented columns did not carry useful information and only added noise.
+The hardest assumption to find was the cleaning of the `?` values, because it did not give any error: the pipeline ran, but `?` was treated as a normal category. It only showed up with the check after cleaning, because placeholders were only replaced in the columns listed in `canonical_categories`. The untuned XGBoost was close but below the targets, and tuning was what got the accuracy and the F1 above them. Both tuned runs reach the three targets, but the one with feature selection is better on every metric, and the corrected test shows the ROC-AUC difference is real (p = 0.040, better in all 5 folds). Selection kept only 8 of the 36 features and none of the `v01`–`v25` columns, so the undocumented columns 
+did not carry useful information and only added noise.
+-------------------------------------------------------------------------------------------------------------------------
+# Week 10
 
+## Pipeline progress
+| W10 | Numeric imputer as a config option (median, mean, knn, iterative, random_forest); main.py saves the final pipeline; predict.py predicts a new CSV without retraining |
+
+## Missing values
+
+Until now, the numeric gaps were always filled with the median. This week the imputer became a setting in `config.yaml` (`numeric_strategy`), so the same pipeline can use the median, the mean, KNN, MICE (`iterative`) or missForest (`random_forest`). The numeric columns are now scaled first and imputed after, because KNN measures distances and needs every column on the same scale. With the median this order changes nothing: COMPAS gives exactly the same score as before (0.706). All the imputers only learn from the features and never from the target. Methods that fill a gap using the label (like the mean by class) look better in cross-validation, but that is leakage, and they could not run on a new person, because a new person has no label.
+
+I ran the pipeline four times (XGBoost with feature selection, no tuning), changing only the imputer, and compared each one with the median using the corrected paired t-test:
+
+| Numeric imputer | ROC-AUC (5-fold CV) | vs median (corrected t-test) |
+|---|---|---|
+| median | 0.706 ± 0.015 | - |
+| knn | 0.704 ± 0.016 | -0.002, wins 0/5, p = 0.047 |
+| iterative (MICE) | 0.706 ± 0.016 | +0.000, wins 2/5, p = 0.94 |
+| random_forest (missForest) | 0.707 ± 0.014 | +0.001, wins 3/5, p = 0.73 |
+
+The four imputers give almost the same score: all the differences are 0.002 or less, much smaller than the std between folds (0.015). MICE and missForest are not better than the median (p > 0.7). KNN is even a bit worse, in all 5 folds, and the test says this small difference is real (p = 0.047). The reason is what the imputers can see: the numeric imputer only sees the five numeric columns, and these say little about each other (for example, the number of juvenile charges tells almost nothing about someone's age). So the more complex imputers have no extra information to learn from. The notebook showed that they only help when they can see a related column: with `age_cat`, the error on `age` was cut in half. Also, with feature selection on, the model only uses `age` and `priors_count`, so the imputation of the other columns doesn't matter. I keep the median: it gives the same result, it is the simplest, and it is the fastest (missForest takes about 6 times longer).
+
+## Predicting new data
+
+Before, `main.py` refit the final model at the end of each run and then threw it away. Now it saves the whole fitted pipeline (cleaning rules aside: imputer values, encoder, selected features and model) to `models/model.joblib`. A new script, `predict.py`, loads that file and predicts a new CSV without training again, so the new data never changes anything the model learned. The new data goes through the same cleaning as the training data, but no rows are dropped, because every person needs a prediction.
+
+`predictions.csv` has one row per input row, with the `id`, the `probability` of reoffending and the `prediction` (1 if the probability is 0.5 or more). For `compas_new_people.csv`, 20 rows went in and 20 came out, even though the file is not clean: a `"?"` in `priors_count` became a gap and was filled by the saved imputer, a missing age was also filled, a charge degree never seen in training (`"X"`) did not cause an error because the encoder accepts unknown categories, and the same person written twice kept both rows and got the same prediction (0.554) in both.
+-------------------------------------------------------------------------------------------------------------------------
 
 # Dataset -- COMPAS Recidivism (ProPublica)
 

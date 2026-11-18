@@ -78,8 +78,12 @@ preprocessing:
   mnar_indicator_sources: ["workclass"]              # missing workclass/occupation: earn > 50K half as often
   random_state: 42
   imputation:
-    numeric_strategy: "median"
+    numeric_strategy: "median"                      # median | mean | knn | iterative | random_forest
     categorical_strategy: "most_frequent"
+    n_neighbors: 5                                  # knn
+    max_iter: 10                                    # iterative, random_forest
+    n_estimators: 50                                # random_forest (trees per column)
+    
 
 # Week 8: learned step between preprocessing and the model: keeps the features that at least
 # min_votes of three models (random forest, gradient boosting, L1 logistic regression) choose.
