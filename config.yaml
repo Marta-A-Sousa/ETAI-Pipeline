@@ -90,6 +90,12 @@ preprocessing:
     n_neighbors: 5                                  # knn
     max_iter: 10                                    # iterative, random_forest
     n_estimators: 50                                # random_forest (trees per column)
+
+# Week 11: anomaly score as one more feature, learned inside the pipeline (after "prep", before "select")
+anomaly:
+  method: "none"                                    # none | isolation_forest | lof
+  n_neighbors: 20                                   # lof: larger than the largest group of identical rows
+  random_state: 42                                  # isolation_forest
   
 
 # Week 8: learned step between preprocessing and the model: keeps the features that at least
@@ -100,6 +106,8 @@ feature_selection:
   random_state: 42
   search_space:                                     # tuned together with the model when tuning is on
     select__min_votes: {type: int, low: 1, high: 3}
+
+
 
 tuning:
   enabled: false

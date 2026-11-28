@@ -235,6 +235,40 @@ Before, `main.py` refit the final model at the end of each run and then threw it
 
 `predictions.csv` has one row per input row, with the `id`, the `probability` of reoffending and the `prediction` (1 if the probability is 0.5 or more). For `compas_new_people.csv`, 20 rows went in and 20 came out, even though the file is not clean: a `"?"` in `priors_count` became a gap and was filled by the saved imputer, a missing age was also filled, a charge degree never seen in training (`"X"`) did not cause an error because the encoder accepts unknown categories, and the same person written twice kept both rows and got the same prediction (0.554) in both.
 -------------------------------------------------------------------------------------------------------------------------
+# Week 11
+
+**My guess (before running):** I don't expect the anomaly score to improve the model much. It is computed
+from the same features the model already sees, so a strong model like the random forest can probably find
+the unusual combinations by itself. As for who reoffends, I expect the most unusual people (e.g. very young,
+with many prior offences) to reoffend somewhat more than average, but not to be the majority of reoffenders,
+since most people who reoffend look like ordinary cases.
+
+## Outliers and the anomaly score
+**My guess (before running):** I don't expect the anomaly score to improve the model much. It is computed
+from the same features the model already sees, so a strong model like the random forest can probably find
+the unusual combinations by itself. As for who reoffends, I expect the most unusual people (e.g. very young,
+with many prior offences) to reoffend somewhat more than average, but not to be the majority of reoffenders,
+since most people who reoffend look like ordinary cases.
+
+Top 5% most unusual people (development rows) vs everyone else:
+| Detector | Top 5% reoffend | Everyone else |
+|---|---|---|
+| Isolation Forest | 58% | 44% |
+| LOF (k = 20) | 52% | 45% |
+
+| anomaly method | ROC-AUC (5-fold CV, XGBoost, no tuning) | vs none (corrected t-test) |
+|---|---|---|
+| none | 0.706 ± 0.015 | - |
+| isolation_forest | 0.686 ± 0.015 | -0.021, wins 1/5, p = 0.11 |
+| lof | 0.694 ± 0.025 | -0.012, wins 1/5, p = 0.24 |
+
+**Was my guess right?** Mostly yes. The most unusual people do reoffend more (58% and 52% vs about 45%),
+but the anomaly score did not help the model: both detectors made it slightly worse, winning in only 1 of
+5 folds, although the difference is not significant (p > 0.05). The score is built from the same columns
+the model already uses (the unusual people are mainly those with many priors and juvenile offences, and the
+model sees priors_count directly), so it adds no new information, only a mixed version of what is already
+there. We keep `method: "none"`.
+
 
 # Dataset -- COMPAS Recidivism (ProPublica)
 
