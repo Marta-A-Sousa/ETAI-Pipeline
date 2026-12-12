@@ -268,7 +268,63 @@ but the anomaly score did not help the model: both detectors made it slightly wo
 the model already uses (the unusual people are mainly those with many priors and juvenile offences, and the
 model sees priors_count directly), so it adds no new information, only a mixed version of what is already
 there. We keep `method: "none"`.
+--------------------------------------------------------------------------------------------------------------
+# Week 13
 
+## Pipeline progress
+| W13 | `src/explain.py`: global (permutation importance on each fold's validation rows, mean \|SHAP\|) and local (SHAP waterfall and LIME) explanations of the final model, saved in `results/explain_<run>/`; `explain` section in `config.yaml`, called by `main.py`; `shap`, `lime` and `matplotlib` in `requirements.txt` |
+
+## Explaining the model
+Run `20261212_182731`: XGBoost, default hyperparameters, feature selection off (the model sees all 10 features),
+ROC-AUC 0.724 ± 0.017 (5-fold CV). Plots in `results/explain_20261212_182731/`.
+
+![Global rankings](results/explain_20261212_182731/rankings.png)
+
+### The 3 most important features
+| Rank | Permutation importance (drop in ROC-AUC, mean ± std over 5 folds) | Mean \|SHAP\| (change in probability, 1000 development rows) |
+|---|---|---|
+| 1 | `priors_count` 0.146 ± 0.016 | `priors_count` 0.140 |
+| 2 | `age` 0.046 ± 0.008 | `age` 0.062 |
+| 3 | `age_cat` 0.018 ± 0.013 | `age_cat` 0.055 |
+
+**Same order, different gaps.** Both methods put the number of prior offences far ahead, then age. The difference is
+`age_cat`: SHAP gives it almost as much as `age` (0.055 vs 0.062), permutation importance less than half (0.018).
+`age` and `age_cat` carry almost the same information. When `age_cat` is shuffled, the model still has `age`, so the
+score barely drops; SHAP instead splits the credit for "young" between the two features. The two rankings also measure
+different things: permutation importance is how much a feature helps the model **be right** on unseen rows, SHAP is how
+much it **moves the predictions**. That is also why `sex` and `juv_other_count` move predictions a little (mean |SHAP|
+about 0.015) while helping the score almost nothing (about 0.003).
+
+### Two people
+**Person 9783: probability 0.85 (high).**
+
+![Person 9783](results/explain_20261212_182731/person_9783.png)
+
+- **SHAP:** from the average probability of 0.49, more than 4 prior offences add +0.19, and being under 25 adds
+  +0.15 (`age_cat` +0.10 and `age` +0.04 together, since the two share the credit). The charge degree and sex add
+  very little (+0.02 and +0.01).
+- **LIME:** the same story: `priors_count > 4` (+0.37), `age <= 25` (+0.14) and `age_cat = Less than 25` (+0.13).
+  The weights are larger because LIME compares with fake people who do *not* have more than 4 priors or are not
+  young, while SHAP compares with the average person.
+- **Do they agree?** Yes on the two main reasons and their direction. LIME also gives `juv_fel_count <= 0` −0.09,
+  which SHAP gives about 0 (the average person has no juvenile felonies either). Fidelity R² 0.68: the local linear
+  model describes the pipeline reasonably well around this person.
+
+**Person 2656: probability 0.17 (low).**
+
+![Person 2656](results/explain_20261212_182731/person_2656.png)
+
+- **SHAP:** from 0.49, being older lowers the probability by 0.20 (`age` −0.15 and `age_cat` −0.05), and few prior
+  offences lower it by another 0.11. Nothing pushes it up.
+- **LIME:** 1–2 prior offences (−0.17), `age > 42` (−0.14), `juv_fel_count <= 0` (−0.12) and `age_cat = Greater than 45`
+  (−0.07); being male raises it a little (+0.05).
+- **Do they agree?** On the main reasons (older, few priors) and their direction, yes, but not on the order: SHAP puts
+  age first, LIME priors. **LIME's fidelity R² is only 0.23**, so its linear model does not describe the pipeline well
+  around this person: its weights are a rough sketch, and we rely on SHAP (exact for trees, additive) for this person.
+
+**In plain words:** the model mainly asks two questions, *how many prior offences?* and *how young?*. Many priors and
+being under 25 push the probability up; being older and having few priors push it down. Both methods agree on this.
+LIME should only be trusted when its fidelity is high.
 
 # Dataset -- COMPAS Recidivism (ProPublica)
 
